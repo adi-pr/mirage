@@ -89,3 +89,22 @@ func ConnectionRate(timeline session.Timeline, now time.Time, cfg Config) Result
 		Detail: fmt.Sprintf("%d SYNs in %s", count, cfg.ConnectionRateWindow),
 	}
 }
+
+// Evaluation is the combined outcome of every rule.
+type Evaluation struct {
+	Score   int      // sum of every rule's points
+	Results []Result // one per rule, in rule order
+}
+
+// Evaluate runs every rule over the timeline as of now.
+func Evaluate(timeline session.Timeline, now time.Time, cfg Config) Evaluation {
+	r1 := PortBreadth(timeline, now, cfg)
+	r2 := ConnectionRate(timeline, now, cfg)
+
+	s := r1.Points + r2.Points
+
+	return Evaluation{
+		Score:   s,
+		Results: []Result{r1, r2},
+	}
+}
