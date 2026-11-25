@@ -177,3 +177,21 @@ func TestConnectionRateUsesConfig(t *testing.T) {
 		t.Errorf("max 5: Points = %d, want 5", got.Points)
 	}
 }
+
+func TestEvaluate(t *testing.T) {
+	// The genpcap scanner at event 18: R1 = 13, R2 = 8.
+	tl := burst(t0, 18, 10*time.Millisecond)
+
+	got := Evaluate(tl, t0.Add(170*time.Millisecond), DefaultConfig())
+
+	if got.Score != 21 {
+		t.Errorf("Score = %d, want 21", got.Score)
+	}
+	if len(got.Results) != 2 {
+		t.Fatalf("got %d results, want 2", len(got.Results))
+	}
+	if got.Results[0].Rule != "port_breadth" || got.Results[1].Rule != "connection_rate" {
+		t.Errorf("rules = %q, %q; want port_breadth, connection_rate",
+			got.Results[0].Rule, got.Results[1].Rule)
+	}
+}
