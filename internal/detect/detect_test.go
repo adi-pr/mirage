@@ -5,25 +5,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/adi-pr/mirage/internal/session"
+	"github.com/adi-pr/mirage/internal/timeline"
 )
 
 var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
 // ports builds a timeline with one entry per port, all at time at.
-func ports(at time.Time, ps ...uint16) session.Timeline {
-	var tl session.Timeline
+func ports(at time.Time, ps ...uint16) timeline.Timeline {
+	var tl timeline.Timeline
 	for _, p := range ps {
-		tl = append(tl, session.Entry{Time: at, Port: p})
+		tl = append(tl, timeline.Entry{Time: at, Port: p})
 	}
 	return tl
 }
 
 // portRange builds a timeline hitting ports 1..n, all at time at.
-func portRange(at time.Time, n int) session.Timeline {
-	var tl session.Timeline
+func portRange(at time.Time, n int) timeline.Timeline {
+	var tl timeline.Timeline
 	for p := 1; p <= n; p++ {
-		tl = append(tl, session.Entry{Time: at, Port: uint16(p)})
+		tl = append(tl, timeline.Entry{Time: at, Port: uint16(p)})
 	}
 	return tl
 }
@@ -33,9 +33,9 @@ func TestPortBreadth(t *testing.T) {
 	now := t0
 
 	tests := []struct {
-		name     string
-		timeline session.Timeline
-		want     int // expected Points
+		name string
+		tl   timeline.Timeline
+		want int // expected Points
 	}{
 		{"empty timeline", nil, 0},
 		{"at baseline", portRange(now, 5), 0},
@@ -58,7 +58,7 @@ func TestPortBreadth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := PortBreadth(tt.timeline, now, cfg)
+			got := PortBreadth(tt.tl, now, cfg)
 			if got.Points != tt.want {
 				t.Errorf("Points = %d, want %d", got.Points, tt.want)
 			}
@@ -95,10 +95,10 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 // burst builds a timeline hitting ports 1..n, one SYN every gap, starting at start.
-func burst(start time.Time, n int, gap time.Duration) session.Timeline {
-	var tl session.Timeline
+func burst(start time.Time, n int, gap time.Duration) timeline.Timeline {
+	var tl timeline.Timeline
 	for i := range n {
-		tl = append(tl, session.Entry{Time: start.Add(time.Duration(i) * gap), Port: uint16(i + 1)})
+		tl = append(tl, timeline.Entry{Time: start.Add(time.Duration(i) * gap), Port: uint16(i + 1)})
 	}
 	return tl
 }
@@ -108,10 +108,10 @@ func TestConnectionRate(t *testing.T) {
 	now := t0
 
 	tests := []struct {
-		name     string
-		timeline session.Timeline
-		now      time.Time
-		want     int // expected Points
+		name string
+		tl   timeline.Timeline
+		now  time.Time
+		want int // expected Points
 	}{
 		{"empty timeline", nil, now, 0},
 		{"below baseline", portRange(now, 3), now, 0},
@@ -138,7 +138,7 @@ func TestConnectionRate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ConnectionRate(tt.timeline, tt.now, cfg)
+			got := ConnectionRate(tt.tl, tt.now, cfg)
 			if got.Points != tt.want {
 				t.Errorf("Points = %d, want %d", got.Points, tt.want)
 			}

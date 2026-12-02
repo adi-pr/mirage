@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/adi-pr/mirage/internal/session"
+	"github.com/adi-pr/mirage/internal/timeline"
 )
 
 var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -113,7 +114,7 @@ func TestListSessionsUnavailable(t *testing.T) {
 // and the timeline in recorded order.
 func TestGetSession(t *testing.T) {
 	s := scanner()
-	s.Timeline = session.Timeline{
+	s.Timeline = timeline.Timeline{
 		{Time: t0, Port: 443},
 		{Time: t0.Add(500 * time.Millisecond), Port: 22},
 		{Time: t0.Add(time.Second), Port: 80},

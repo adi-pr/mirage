@@ -1,4 +1,5 @@
-package session
+// Package timeline keeps a rolling window of recent inbound SYNs.
+package timeline
 
 import "time"
 

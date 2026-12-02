@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/adi-pr/mirage/internal/event"
+	"github.com/adi-pr/mirage/internal/timeline"
 )
 
 const (
@@ -28,7 +29,7 @@ type Session struct {
 	Ports      map[uint16]int          // destination port -> hit count
 	PortOrder  []uint16                // distinct ports in first-touch order
 	LocalAddrs map[netip.Addr]struct{} // local addresses this host contacted
-	Timeline   Timeline                // recent SYNs within the window, oldest first
+	Timeline   timeline.Timeline       // recent SYNs within the window, oldest first
 }
 
 // Duration is the time between the first and last event of the session.
@@ -138,7 +139,7 @@ func (m *Manager) Observe(ev event.NetworkEvent) (ObserveResult, uint64) {
 
 	// out-of-order events are skipped by the timeline but are still counted in the EventCount/Ports
 	s.Timeline.Add(
-		Entry{Port: ev.DestPort, Time: ev.Timestamp},
+		timeline.Entry{Port: ev.DestPort, Time: ev.Timestamp},
 		m.timelineWindow,
 		m.timelineLimit,
 	)

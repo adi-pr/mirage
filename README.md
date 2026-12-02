@@ -194,6 +194,8 @@ cmd/mirage/         entry point: flags, packet capture and decoding, the session
 internal/event/     NetworkEvent, TCP flags, direction classification
 internal/session/   session manager: groups inbound events per remote host
 internal/inspect/   local HTTP inspection API
+internal/timeline/  rolling window of recent SYNs per session
+internal/detect/    detection rules, score and states
 tools/genpcap/      writes the synthetic capture used for replay tests
 ```
 

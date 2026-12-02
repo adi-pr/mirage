@@ -1,10 +1,13 @@
-package session
+package timeline
 
 import (
 	"testing"
 	"time"
 )
 
+var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+// at returns t0 plus ms milliseconds.
 func at(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 
 // 1. entries older than the window are dropped

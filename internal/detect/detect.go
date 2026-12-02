@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/adi-pr/mirage/internal/session"
+	"github.com/adi-pr/mirage/internal/timeline"
 )
 
 // Config holds the thresholds for every rule.
@@ -54,10 +54,10 @@ func inWindow(t, now time.Time, window time.Duration) bool {
 // PortBreadth (R1) counts distinct destination ports among timeline entries
 // in (now − window, now]. Points are the count minus the baseline,
 // at least 0 and at most the max.
-func PortBreadth(timeline session.Timeline, now time.Time, cfg Config) Result {
+func PortBreadth(tl timeline.Timeline, now time.Time, cfg Config) Result {
 	distinctPorts := make(map[uint16]struct{})
 
-	for _, e := range timeline {
+	for _, e := range tl {
 		if !inWindow(e.Time, now, cfg.PortBreadthWindow) {
 			continue
 		}
@@ -79,10 +79,10 @@ func PortBreadth(timeline session.Timeline, now time.Time, cfg Config) Result {
 // ConnectionRate (R2) counts SYNs among timeline entries in (now − window, now].
 // Points are the count minus the baseline,
 // at least 0 and at most the max.
-func ConnectionRate(timeline session.Timeline, now time.Time, cfg Config) Result {
+func ConnectionRate(tl timeline.Timeline, now time.Time, cfg Config) Result {
 	count := 0
 
-	for _, e := range timeline {
+	for _, e := range tl {
 		if !inWindow(e.Time, now, cfg.ConnectionRateWindow) {
 			continue
 		}
@@ -104,10 +104,10 @@ type Evaluation struct {
 	Results []Result // one per rule, in rule order
 }
 
-// Evaluate runs every rule over the timeline as of now.
-func Evaluate(timeline session.Timeline, now time.Time, cfg Config) Evaluation {
-	r1 := PortBreadth(timeline, now, cfg)
-	r2 := ConnectionRate(timeline, now, cfg)
+// Evaluate runs every rule over tl as of now.
+func Evaluate(tl timeline.Timeline, now time.Time, cfg Config) Evaluation {
+	r1 := PortBreadth(tl, now, cfg)
+	r2 := ConnectionRate(tl, now, cfg)
 
 	s := r1.Points + r2.Points
 
