@@ -16,6 +16,10 @@ type Config struct {
 	ConnectionRateWindow   time.Duration // how far back R2 looks
 	ConnectionRateBaseline int           // amount of SYNs allowed before R2 scores
 	ConnectionRateMax      int           // most points R2 can give
+	SuspectUp              int           // score that raises a session to SUSPECTED (20)
+	SuspectDown            int           // below this, SUSPECTED drops (10)
+	ConfirmUp              int           // score that raises a session to CONFIRMED (40)
+	ConfirmDown            int           // below this, CONFIRMED drops (25)
 }
 
 // DefaultConfig returns the thresholds from docs/phase2.md.
@@ -27,6 +31,10 @@ func DefaultConfig() Config {
 		ConnectionRateWindow:   time.Second,
 		ConnectionRateBaseline: 10,
 		ConnectionRateMax:      50,
+		SuspectUp:              20,
+		SuspectDown:            10,
+		ConfirmUp:              40,
+		ConfirmDown:            25,
 	}
 }
 
