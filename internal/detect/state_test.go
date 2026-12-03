@@ -91,6 +91,23 @@ func TestStateString(t *testing.T) {
 	}
 }
 
+// A state's name decodes back to the same state; anything else is an error.
+func TestStateUnmarshalText(t *testing.T) {
+	for _, want := range []State{StateNew, StateObserving, StateSuspected, StateConfirmed} {
+		var got State
+		if err := got.UnmarshalText([]byte(want.String())); err != nil || got != want {
+			t.Errorf("UnmarshalText(%q) = %v, %v; want %v, nil", want, got, err, want)
+		}
+	}
+
+	for _, bad := range []string{"", "suspected", "State(9)", "2"} {
+		var got State
+		if err := got.UnmarshalText([]byte(bad)); err == nil {
+			t.Errorf("UnmarshalText(%q) = %v, want an error", bad, got)
+		}
+	}
+}
+
 // The telemetry log and the API show states by name, not by number.
 func TestStateMarshalsAsName(t *testing.T) {
 	got, err := json.Marshal(struct {

@@ -7,18 +7,21 @@ import (
 	"slices"
 	"time"
 
+	"github.com/adi-pr/mirage/internal/detect"
 	"github.com/adi-pr/mirage/internal/session"
 )
 
 // sessionSummary is one row of GET /sessions.
 type sessionSummary struct {
-	ID            uint64     `json:"id"`
-	RemoteIP      netip.Addr `json:"remote_ip"`
-	FirstSeen     time.Time  `json:"first_seen"`
-	LastSeen      time.Time  `json:"last_seen"`
-	DurationMS    int64      `json:"duration_ms"`
-	Events        int        `json:"events"`
-	DistinctPorts int        `json:"distinct_ports"`
+	ID            uint64       `json:"id"`
+	RemoteIP      netip.Addr   `json:"remote_ip"`
+	FirstSeen     time.Time    `json:"first_seen"`
+	LastSeen      time.Time    `json:"last_seen"`
+	DurationMS    int64        `json:"duration_ms"`
+	Events        int          `json:"events"`
+	DistinctPorts int          `json:"distinct_ports"`
+	Score         int          `json:"score"` // detection score after the latest event
+	State         detect.State `json:"state"` // detection state, e.g. "SUSPECTED"
 }
 
 // portHits is one destination port and how many SYNs it received.
@@ -53,6 +56,8 @@ func toSummary(s session.Session) sessionSummary {
 		DurationMS:    s.Duration().Milliseconds(),
 		Events:        s.EventCount,
 		DistinctPorts: len(s.Ports),
+		Score:         s.Score,
+		State:         s.State,
 	}
 }
 

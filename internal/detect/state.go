@@ -1,6 +1,9 @@
 package detect
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // State is how suspicious a session currently is.
 type State uint8
@@ -23,6 +26,17 @@ func (s State) String() string {
 // MarshalText makes JSON and slog show the state's name instead of its number.
 func (s State) MarshalText() ([]byte, error) {
 	return []byte(s.String()), nil
+}
+
+// UnmarshalText turns a state's name, such as "SUSPECTED", back into a State.
+func (s *State) UnmarshalText(text []byte) error {
+	states := []State{StateNew, StateObserving, StateSuspected, StateConfirmed}
+	i := slices.IndexFunc(states, func(st State) bool { return st.String() == string(text) })
+	if i < 0 {
+		return fmt.Errorf("unknown state %q", text)
+	}
+	*s = states[i]
+	return nil
 }
 
 const (

@@ -345,6 +345,8 @@ func logSessionClosed(tel *slog.Logger, s session.Session) {
 		"duration_ms", s.Duration().Milliseconds(),
 		"events", s.EventCount,
 		"distinct_ports", len(s.Ports),
+		"score", s.Score,
+		"state", s.State,
 	)
 }
 

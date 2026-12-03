@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/adi-pr/mirage/internal/detect"
 	"github.com/adi-pr/mirage/internal/session"
 	"github.com/adi-pr/mirage/internal/timeline"
 )
@@ -40,6 +42,8 @@ func scanner() session.Session {
 		Ports:      map[uint16]int{443: 2, 22: 1, 80: 1},
 		PortOrder:  []uint16{443, 22, 80},
 		LocalAddrs: map[netip.Addr]struct{}{netip.MustParseAddr("192.168.1.10"): {}},
+		Score:      21,
+		State:      detect.StateSuspected,
 	}
 }
 
@@ -82,6 +86,14 @@ func TestListSessions(t *testing.T) {
 	}
 	if got[0].DurationMS != 1500 {
 		t.Errorf("duration_ms = %d, want 1500", got[0].DurationMS)
+	}
+	if got[0].Score != 21 || got[0].State != detect.StateSuspected {
+		t.Errorf("score %d, state %v; want 21, SUSPECTED", got[0].Score, got[0].State)
+	}
+
+	// The state is sent by name, so API users never see the internal number.
+	if !strings.Contains(rec.Body.String(), `"state":"SUSPECTED"`) {
+		t.Errorf(`body has no "state":"SUSPECTED": %s`, rec.Body)
 	}
 }
 
@@ -133,6 +145,9 @@ func TestGetSession(t *testing.T) {
 	}
 	if got.ID != 1 || got.RemoteIP != s.RemoteAddr {
 		t.Errorf("got ID %d from %s, want ID 1 from %s", got.ID, got.RemoteIP, s.RemoteAddr)
+	}
+	if got.Score != 21 || got.State != detect.StateSuspected {
+		t.Errorf("score %d, state %v; want 21, SUSPECTED", got.Score, got.State)
 	}
 	if want := []portHits{{22, 1}, {80, 1}, {443, 2}}; !slices.Equal(got.Ports, want) {
 		t.Errorf("ports = %v, want %v", got.Ports, want)
