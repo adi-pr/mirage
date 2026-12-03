@@ -361,3 +361,123 @@ func TestNewManagerFillsDefaults(t *testing.T) {
 		t.Errorf("detectCfg = %+v, want detect.DefaultConfig()", m.detectCfg)
 	}
 }
+
+// scan sends n inbound SYNs from src to ports 1..n, one every 10ms from start,
+// like the genpcap scanner. It returns each event's Observation.
+func scan(m *Manager, src string, n int, start time.Time) []Observation {
+	var out []Observation
+	for i := range n {
+		at := start.Add(time.Duration(i) * 10 * time.Millisecond)
+		out = append(out, m.Observe(inbound(src, uint16(i+1), at)))
+	}
+	return out
+}
+
+// 16. A fast port scan moves through the states at the events docs/phase2.md
+// expects, and the session keeps its latest score and state.
+func TestObserveScoresScanner(t *testing.T) {
+	m := NewManager(Config{})
+	obs := scan(m, "203.0.113.5", 30, t0)
+
+	type change struct {
+		events   int
+		from, to detect.State
+	}
+	want := []change{
+		{6, detect.StateNew, detect.StateObserving},
+		{18, detect.StateObserving, detect.StateSuspected},
+		{28, detect.StateSuspected, detect.StateConfirmed},
+	}
+
+	var got []change
+	for _, o := range obs {
+		if o.StateChanged() {
+			got = append(got, change{o.Events, o.From, o.To})
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("state changes = %v, want %v", got, want)
+	}
+
+	// Event 30: R1 = 30 - 5 = 25, R2 = 30 - 10 = 20.
+	last := obs[len(obs)-1]
+	if last.Eval.Score != 45 {
+		t.Errorf("last event score = %d, want 45", last.Eval.Score)
+	}
+
+	s := m.Snapshot()[0]
+	if s.State != detect.StateConfirmed || s.Score != 45 {
+		t.Errorf("session state %v, score %d; want CONFIRMED, 45", s.State, s.Score)
+	}
+}
+
+// 17. Ordinary traffic (SSH retried 3 times, 1s apart) scores 0 and stays NEW.
+func TestObserveQuietHostStaysNew(t *testing.T) {
+	m := NewManager(Config{})
+
+	for i := range 3 {
+		o := m.Observe(inbound("198.51.100.7", 22, t0.Add(time.Duration(i)*time.Second)))
+		if o.StateChanged() || o.To != detect.StateNew || o.Eval.Score != 0 {
+			t.Errorf("event %d: %v -> %v, score %d; want NEW -> NEW, score 0", i+1, o.From, o.To, o.Eval.Score)
+		}
+	}
+}
+
+// 18. Observe uses the thresholds from Config.Detect, not the defaults.
+func TestObserveUsesDetectConfig(t *testing.T) {
+	// One point per distinct port, R2 off. With the defaults, 3 ports score 0.
+	m := NewManager(Config{Detect: detect.Config{
+		PortBreadthWindow:   time.Minute,
+		PortBreadthBaseline: 0,
+		PortBreadthMax:      100,
+		SuspectUp:           1,
+		SuspectDown:         1,
+		ConfirmUp:           3,
+		ConfirmDown:         2,
+	}})
+
+	var states []detect.State
+	for i := range 3 {
+		states = append(states, m.Observe(inbound("203.0.113.5", uint16(i+1), t0.Add(time.Duration(i)*time.Second))).To)
+	}
+
+	want := []detect.State{detect.StateSuspected, detect.StateSuspected, detect.StateConfirmed}
+	if !slices.Equal(states, want) {
+		t.Errorf("states = %v, want %v", states, want)
+	}
+}
+
+// 19. Closed sessions keep their final state, and a host that returns after
+// its session expired starts again at NEW.
+func TestReturningHostStartsNew(t *testing.T) {
+	m := NewManager(Config{Timeout: time.Minute})
+	scan(m, "203.0.113.5", 30, t0)
+
+	expired := m.Expire(t0.Add(2 * time.Minute))
+	if len(expired) != 1 || expired[0].State != detect.StateConfirmed {
+		t.Fatalf("expired = %d sessions, want 1 CONFIRMED", len(expired))
+	}
+
+	o := m.Observe(inbound("203.0.113.5", 22, t0.Add(2*time.Minute)))
+	if o.Result != Created || o.From != detect.StateNew || o.To != detect.StateNew {
+		t.Errorf("returning host: %v, %v -> %v; want Created, NEW -> NEW", o.Result, o.From, o.To)
+	}
+}
+
+// 20. Ignored and rejected events report no state change.
+func TestObserveWithoutSessionHasNoStateChange(t *testing.T) {
+	m := NewManager(Config{MaxSessions: 1})
+	scan(m, "203.0.113.5", 30, t0)
+
+	out := inbound("203.0.113.5", 80, t0)
+	out.Direction = event.DirectionOutbound
+
+	for name, o := range map[string]Observation{
+		"ignored":  m.Observe(out),
+		"rejected": m.Observe(inbound("198.51.100.7", 22, t0)),
+	} {
+		if o.StateChanged() || o.ID != 0 {
+			t.Errorf("%s: StateChanged %v, ID %d; want false, 0", name, o.StateChanged(), o.ID)
+		}
+	}
+}

@@ -179,19 +179,44 @@ func TestConnectionRateUsesConfig(t *testing.T) {
 }
 
 func TestEvaluate(t *testing.T) {
-	// The genpcap scanner at event 18: R1 = 13, R2 = 8.
-	tl := burst(t0, 18, 10*time.Millisecond)
+	cfg := DefaultConfig()
+	ms := time.Millisecond
 
-	got := Evaluate(tl, t0.Add(170*time.Millisecond), DefaultConfig())
+	tests := []struct {
+		name           string
+		tl             timeline.Timeline
+		now            time.Time
+		wantR1, wantR2 int
+	}{
+		{"empty timeline", nil, t0, 0, 0},
+		{"at both baselines", portRange(t0, 5), t0, 0, 0},
+		{"R2 only: port 22 hit 50 times", ports(t0, slices.Repeat([]uint16{22}, 50)...), t0, 0, 40},
+		{"R1 only: 20 ports, 1s apart", burst(t0, 20, time.Second), t0.Add(19 * time.Second), 15, 0},
+		// The genpcap scanner on either side of SUSPECTED (20) and CONFIRMED (40).
+		{"scanner at event 17", burst(t0, 17, 10*ms), t0.Add(160 * ms), 12, 7},
+		{"scanner at event 18", burst(t0, 18, 10*ms), t0.Add(170 * ms), 13, 8},
+		{"scanner at event 27", burst(t0, 27, 10*ms), t0.Add(260 * ms), 22, 17},
+		{"scanner at event 28", burst(t0, 28, 10*ms), t0.Add(270 * ms), 23, 18},
+		{"both capped", portRange(t0, 200), t0, 100, 50},
+	}
 
-	if got.Score != 21 {
-		t.Errorf("Score = %d, want 21", got.Score)
-	}
-	if len(got.Results) != 2 {
-		t.Fatalf("got %d results, want 2", len(got.Results))
-	}
-	if got.Results[0].Rule != "port_breadth" || got.Results[1].Rule != "connection_rate" {
-		t.Errorf("rules = %q, %q; want port_breadth, connection_rate",
-			got.Results[0].Rule, got.Results[1].Rule)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Evaluate(tt.tl, tt.now, cfg)
+
+			if len(got.Results) != 2 {
+				t.Fatalf("got %d results, want 2", len(got.Results))
+			}
+			r1, r2 := got.Results[0], got.Results[1]
+			if r1.Rule != "port_breadth" || r2.Rule != "connection_rate" {
+				t.Errorf("rules = %q, %q; want port_breadth, connection_rate", r1.Rule, r2.Rule)
+			}
+			if r1.Points != tt.wantR1 || r2.Points != tt.wantR2 {
+				t.Errorf("points = R1 %d, R2 %d; want R1 %d, R2 %d", r1.Points, r2.Points, tt.wantR1, tt.wantR2)
+			}
+			if want := tt.wantR1 + tt.wantR2; got.Score != want {
+				t.Errorf("Score = %d, want %d", got.Score, want)
+			}
+		})
 	}
 }
