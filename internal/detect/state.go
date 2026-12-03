@@ -20,6 +20,11 @@ func (s State) String() string {
 	}
 }
 
+// MarshalText makes JSON and slog show the state's name instead of its number.
+func (s State) MarshalText() ([]byte, error) {
+	return []byte(s.String()), nil
+}
+
 const (
 	StateNew State = iota
 	StateObserving

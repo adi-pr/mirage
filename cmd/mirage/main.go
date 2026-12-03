@@ -287,15 +287,28 @@ func runSessions(events <-chan event.NetworkEvent, requests <-chan snapshotReque
 				return
 			}
 
-			res, id := manager.Observe(ev)
-			if res == session.Created {
+			obs := manager.Observe(ev)
+			if obs.Result == session.Created {
 				tel.Info("session_opened",
-					"session_id", id,
+					"session_id", obs.ID,
 					"remote_ip", ev.RemoteAddr(),
 				)
 			}
 
-			logEvent(tel, ev, id)
+			logEvent(tel, ev, obs.ID)
+
+			if obs.StateChanged() {
+				tel.Info("state_changed",
+					"session_id", obs.ID,
+					"remote_ip", ev.RemoteAddr(),
+					"packet_time", ev.Timestamp,
+					"events", obs.Events,
+					"from", obs.From,
+					"to", obs.To,
+					"score", obs.Eval.Score,
+					"results", obs.Eval.Results,
+				)
+			}
 
 		case now := <-ticker.C:
 			expSessions := manager.Expire(now)

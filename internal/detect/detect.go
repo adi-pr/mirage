@@ -40,9 +40,9 @@ func DefaultConfig() Config {
 
 // Result is what one rule found.
 type Result struct {
-	Rule   string // which rule produced this, e.g. "port_breadth"
-	Points int    // points this rule adds to the score
-	Detail string // human-readable reason, e.g. "42 distinct ports in 60s"
+	Rule   string `json:"rule"`   // which rule produced this, e.g. "port_breadth"
+	Points int    `json:"points"` // points this rule adds to the score
+	Detail string `json:"detail"` // human-readable reason, e.g. "42 distinct ports in 60s"
 }
 
 // inWindow reports whether t is in (now − window, now]. Entries later than now

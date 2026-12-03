@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/adi-pr/mirage/internal/detect"
 	"github.com/adi-pr/mirage/internal/event"
 	"github.com/adi-pr/mirage/internal/timeline"
 )
@@ -30,6 +31,8 @@ type Session struct {
 	PortOrder  []uint16                // distinct ports in first-touch order
 	LocalAddrs map[netip.Addr]struct{} // local addresses this host contacted
 	Timeline   timeline.Timeline       // recent SYNs within the window, oldest first
+	Score      int                     // detection score after the latest event
+	State      detect.State            // detection state after the latest event
 }
 
 // Duration is the time between the first and last event of the session.
@@ -59,6 +62,21 @@ const (
 	Rejected                      // new host, but the session cap is reached
 )
 
+// Observation is everything Observe did with one event.
+type Observation struct {
+	Result ObserveResult
+	ID     uint64            // the session involved, 0 if none
+	Events int               // the session's event count, including this event
+	From   detect.State      // the session's state before this event
+	To     detect.State      // the session's state after this event
+	Eval   detect.Evaluation // the score and rule results for this event
+}
+
+// StateChanged reports whether the event moved the session to a new state.
+func (o Observation) StateChanged() bool {
+	return o.From != o.To
+}
+
 // Manager tracks active sessions. It is not safe for concurrent use:
 // a single goroutine must own it.
 type Manager struct {
@@ -66,6 +84,7 @@ type Manager struct {
 	maxSessions    int
 	timelineWindow time.Duration
 	timelineLimit  int
+	detectCfg      detect.Config
 	nextID         uint64
 	sessions       map[netip.Addr]*Session
 	rejected       int
@@ -76,6 +95,7 @@ type Config struct {
 	MaxSessions    int
 	TimelineWindow time.Duration
 	TimelineLimit  int
+	Detect         detect.Config // rule thresholds; zero means detect.DefaultConfig()
 }
 
 // NewManager creates a Manager. Zero-valued Config fields use their defaults.
@@ -92,22 +112,28 @@ func NewManager(cfg Config) *Manager {
 	if cfg.TimelineLimit <= 0 {
 		cfg.TimelineLimit = DefaultLimit
 	}
+	// A zero detect.Config has every threshold at 0, which would confirm
+	// every host on its first packet.
+	if cfg.Detect == (detect.Config{}) {
+		cfg.Detect = detect.DefaultConfig()
+	}
 
 	return &Manager{
 		timeout:        cfg.Timeout,
 		maxSessions:    cfg.MaxSessions,
 		timelineWindow: cfg.TimelineWindow,
 		timelineLimit:  cfg.TimelineLimit,
+		detectCfg:      cfg.Detect,
 		nextID:         1,
 		sessions:       make(map[netip.Addr]*Session),
 	}
 }
 
-// Observe adds an event to its remote host's session, creating the session if needed.
-// It returns what happened and the ID of the session involved (0 if none).
-func (m *Manager) Observe(ev event.NetworkEvent) (ObserveResult, uint64) {
+// Observe adds an event to its remote host's session, creating the session if
+// needed, and re-scores the session. It returns what happened.
+func (m *Manager) Observe(ev event.NetworkEvent) Observation {
 	if ev.Direction != event.DirectionInbound {
-		return Ignored, 0
+		return Observation{Result: Ignored}
 	}
 	remote := ev.RemoteAddr()
 
@@ -115,7 +141,7 @@ func (m *Manager) Observe(ev event.NetworkEvent) (ObserveResult, uint64) {
 	if !ok {
 		if len(m.sessions) >= m.maxSessions {
 			m.rejected++
-			return Rejected, 0
+			return Observation{Result: Rejected}
 		}
 		session := &Session{
 			ID:         m.nextID,
@@ -147,11 +173,27 @@ func (m *Manager) Observe(ev event.NetworkEvent) (ObserveResult, uint64) {
 	s.Ports[ev.DestPort]++
 	s.LocalAddrs[ev.DestIP] = struct{}{}
 
+	obs := Observation{
+		Result: Updated,
+		ID:     s.ID,
+		Events: s.EventCount,
+		From:   s.State,
+		To:     s.State,
+	}
 	if !ok {
-		return Created, s.ID
+		obs.Result = Created
 	}
 
-	return Updated, s.ID
+	eval := detect.Evaluate(s.Timeline, ev.Timestamp, m.detectCfg)
+	s.Score = eval.Score
+
+	next := detect.Next(s.State, s.Score, m.detectCfg)
+	s.State = next
+
+	obs.To = next
+	obs.Eval = eval
+
+	return obs
 }
 
 // Expire removes and returns sessions idle for longer than the timeout as of now.

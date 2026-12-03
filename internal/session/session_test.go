@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adi-pr/mirage/internal/detect"
 	"github.com/adi-pr/mirage/internal/event"
 )
 
@@ -70,7 +71,7 @@ func TestObserveIgnoresOutbound(t *testing.T) {
 	ev := inbound("203.0.113.5", 8000, t0.Add(time.Duration(1)*time.Second))
 	ev.Direction = event.DirectionOutbound
 
-	if got, _ := m.Observe(ev); got != Ignored {
+	if got := m.Observe(ev).Result; got != Ignored {
 		t.Errorf("got %d Observe Respose, want Ignored", got)
 	}
 	if got := len(m.Snapshot()); got != 0 {
@@ -131,7 +132,7 @@ func TestExpire(t *testing.T) {
 func TestNewSessionAfterExpiry(t *testing.T) {
 	m := NewManager(Config{Timeout: time.Minute, MaxSessions: 100})
 
-	_, oldID := m.Observe(inbound("203.0.113.5", 8000, t0))
+	oldID := m.Observe(inbound("203.0.113.5", 8000, t0)).ID
 
 	expired := m.Expire(t0.Add(2 * time.Minute))
 	if len(expired) != 1 {
@@ -141,12 +142,12 @@ func TestNewSessionAfterExpiry(t *testing.T) {
 		t.Errorf("expired session ID = %d, want %d", expired[0].ID, oldID)
 	}
 
-	newRes, newID := m.Observe(inbound("203.0.113.5", 8000, t0))
-	if newRes != Created {
-		t.Errorf("second Observe() = %d, want Created", newRes)
+	second := m.Observe(inbound("203.0.113.5", 8000, t0))
+	if second.Result != Created {
+		t.Errorf("second Observe() = %d, want Created", second.Result)
 	}
-	if newID == oldID {
-		t.Errorf("new session reused expired ID %d", newID)
+	if second.ID == oldID {
+		t.Errorf("new session reused expired ID %d", second.ID)
 	}
 }
 
@@ -154,13 +155,13 @@ func TestNewSessionAfterExpiry(t *testing.T) {
 func TestSessionCap(t *testing.T) {
 	m := NewManager(Config{Timeout: time.Minute, MaxSessions: 1})
 
-	_, hostAID := m.Observe(
+	hostAID := m.Observe(
 		inbound("203.0.113.5", 8000, t0.Add(1*time.Second)),
-	)
+	).ID
 
-	hostBRes, _ := m.Observe(
+	hostBRes := m.Observe(
 		inbound("203.0.13.5", 8000, t0.Add(1*time.Second)),
-	)
+	).Result
 	if hostBRes != Rejected {
 		t.Errorf("Observe(hostB) = %d, want Rejected", hostBRes)
 	}
@@ -169,9 +170,10 @@ func TestSessionCap(t *testing.T) {
 		t.Errorf("Rejected() = %d, want 1", got)
 	}
 
-	hostAUpRes, hostAUpID := m.Observe(
+	hostAUp := m.Observe(
 		inbound("203.0.113.5", 8000, t0.Add(1*time.Second)),
 	)
+	hostAUpRes, hostAUpID := hostAUp.Result, hostAUp.ID
 
 	if hostAUpRes != Updated {
 		t.Errorf("Observe(hostA) = %d, want Updated", hostAUpRes)
@@ -269,7 +271,7 @@ func TestObservedEventAppearsInSessionTimeline(t *testing.T) {
 func TestFirstEventOfNewSessionIsInTimeline(t *testing.T) {
 	m := NewManager(Config{})
 
-	if res, _ := m.Observe(inbound("203.0.113.5", 22, t0)); res != Created {
+	if res := m.Observe(inbound("203.0.113.5", 22, t0)).Result; res != Created {
 		t.Fatalf("Observe = %v, want Created", res)
 	}
 
@@ -354,5 +356,8 @@ func TestNewManagerFillsDefaults(t *testing.T) {
 	}
 	if m.timelineLimit != DefaultLimit {
 		t.Errorf("timelineLimit = %d, want %d", m.timelineLimit, DefaultLimit)
+	}
+	if m.detectCfg != detect.DefaultConfig() {
+		t.Errorf("detectCfg = %+v, want detect.DefaultConfig()", m.detectCfg)
 	}
 }
