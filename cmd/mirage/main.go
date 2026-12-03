@@ -21,6 +21,7 @@ import (
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
 
+	"github.com/adi-pr/mirage/internal/detect"
 	"github.com/adi-pr/mirage/internal/event"
 	"github.com/adi-pr/mirage/internal/inspect"
 	"github.com/adi-pr/mirage/internal/session"
@@ -44,24 +45,63 @@ type config struct {
 	localIPs       string        // -local: comma-separated local addresses (required with -r)
 	sessionTimeout time.Duration // -timeout: close a session after this long idle
 	listen         string        // -listen: inspection API address (loopback only, "" disables)
-	maxSession     int           // -max-sessions amount of sessions allowed to exist
-	window         time.Duration // -window how long recent SYNs stay in a session's timeline
-	limit          int           // -limit amount of SYN events appended to the timeline
+	maxSession     int           // -max-sessions: most sessions tracked at once
+	window         time.Duration // -timeline-window: how long recent SYNs stay in a session's timeline
+	limit          int           // -timeline-limit: most SYNs kept in a session's timeline
+	detect         detect.Config // detection thresholds: the -port-*, -rate-*, -suspect-* and -confirm-* flags
 }
 
-func parseFlags() config {
-	var cfg config
-	flag.StringVar(&cfg.device, "i", "wlo1", "network interface to capture on")
-	flag.StringVar(&cfg.pcapFile, "r", "", "read packets from a pcap file instead of the interface")
-	flag.StringVar(&cfg.outPath, "o", "mirage.jsonl", "telemetry output file (JSON lines)")
-	flag.StringVar(&cfg.localIPs, "local", "", "comma-separated local IP addresses (default: the interface's addresses)")
-	flag.DurationVar(&cfg.sessionTimeout, "timeout", session.DefaultTimeout, "close a session after this long without events")
-	flag.StringVar(&cfg.listen, "listen", "127.0.0.1:8787", `inspection API address, loopback only ("" disables)`)
-	flag.IntVar(&cfg.maxSession, "max-sessions", session.DefaultMaxSessions, "maximum number of sessions allowed to exist")
-	flag.DurationVar(&cfg.window, "timeline-window", session.DefaultWindow, "capture SYN packets within this timeframe")
-	flag.IntVar(&cfg.limit, "timeline-limit", session.DefaultLimit, "maximum number of events in a session timeline")
-	flag.Parse()
-	return cfg
+// parseFlags reads the command-line arguments (without the program name).
+// It returns flag.ErrHelp for -h, after printing the usage.
+func parseFlags(args []string) (config, error) {
+	cfg := config{detect: detect.DefaultConfig()}
+	d := &cfg.detect
+
+	fs := flag.NewFlagSet("mirage", flag.ContinueOnError)
+	fs.StringVar(&cfg.device, "i", "wlo1", "network interface to capture on")
+	fs.StringVar(&cfg.pcapFile, "r", "", "read packets from a pcap file instead of the interface")
+	fs.StringVar(&cfg.outPath, "o", "mirage.jsonl", "telemetry output file (JSON lines)")
+	fs.StringVar(&cfg.localIPs, "local", "", "comma-separated local IP addresses (default: the interface's addresses)")
+	fs.DurationVar(&cfg.sessionTimeout, "timeout", session.DefaultTimeout, "close a session after this long without events")
+	fs.StringVar(&cfg.listen, "listen", "127.0.0.1:8787", `inspection API address, loopback only ("" disables)`)
+	fs.IntVar(&cfg.maxSession, "max-sessions", session.DefaultMaxSessions, "maximum number of sessions tracked at once")
+	fs.DurationVar(&cfg.window, "timeline-window", session.DefaultWindow, "how long recent SYNs stay in a session's timeline")
+	fs.IntVar(&cfg.limit, "timeline-limit", session.DefaultLimit, "maximum number of SYNs in a session's timeline")
+
+	// Detection thresholds. The defaults come from detect.DefaultConfig.
+	fs.DurationVar(&d.PortBreadthWindow, "port-window", d.PortBreadthWindow, "R1 port breadth: how far back to count distinct ports")
+	fs.IntVar(&d.PortBreadthBaseline, "port-baseline", d.PortBreadthBaseline, "R1 port breadth: distinct ports allowed before scoring")
+	fs.IntVar(&d.PortBreadthMax, "port-max", d.PortBreadthMax, "R1 port breadth: most points it can give")
+	fs.DurationVar(&d.ConnectionRateWindow, "rate-window", d.ConnectionRateWindow, "R2 connection rate: how far back to count SYNs")
+	fs.IntVar(&d.ConnectionRateBaseline, "rate-baseline", d.ConnectionRateBaseline, "R2 connection rate: SYNs allowed before scoring")
+	fs.IntVar(&d.ConnectionRateMax, "rate-max", d.ConnectionRateMax, "R2 connection rate: most points it can give")
+	fs.IntVar(&d.SuspectUp, "suspect-up", d.SuspectUp, "score that raises a session to SUSPECTED")
+	fs.IntVar(&d.SuspectDown, "suspect-down", d.SuspectDown, "a SUSPECTED session drops below this score")
+	fs.IntVar(&d.ConfirmUp, "confirm-up", d.ConfirmUp, "score that raises a session to CONFIRMED")
+	fs.IntVar(&d.ConfirmDown, "confirm-down", d.ConfirmDown, "a CONFIRMED session drops below this score")
+
+	if err := fs.Parse(args); err != nil {
+		return config{}, err
+	}
+	return cfg, nil
+}
+
+// validateDetection checks the thresholds, and that the timeline keeps enough
+// for every rule. A timeline that is too short or too small hides evidence,
+// so a scan could score lower than its thresholds promise.
+func validateDetection(cfg config) error {
+	if err := cfg.detect.Validate(); err != nil {
+		return fmt.Errorf("detection thresholds: %w", err)
+	}
+
+	needWindow, needEntries := cfg.detect.TimelineNeeds()
+	if cfg.window < needWindow {
+		return fmt.Errorf("-timeline-window %s is shorter than the longest rule window (%s)", cfg.window, needWindow)
+	}
+	if cfg.limit < needEntries {
+		return fmt.Errorf("-timeline-limit %d is below the %d entries the rules need to reach their max", cfg.limit, needEntries)
+	}
+	return nil
 }
 
 // openHandle opens a pcap file when -r is given, otherwise the live interface.
@@ -351,7 +391,14 @@ func logSessionClosed(tel *slog.Logger, s session.Session) {
 }
 
 func main() {
-	cfg := parseFlags()
+	cfg, err := parseFlags(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		// The flag package has already printed the error and the usage.
+		os.Exit(2)
+	}
 
 	if err := run(cfg); err != nil {
 		slog.Error("mirage failed", "error", err)
@@ -364,11 +411,14 @@ func main() {
 func run(cfg config) error {
 	slog.Info("MIRAGE starting")
 
-	// Check the flag before opening anything, so a bad address fails fast.
+	// Check the flags before opening anything, so bad settings fail fast.
 	if cfg.listen != "" {
 		if err := inspect.ValidateListenAddr(cfg.listen); err != nil {
 			return err
 		}
+	}
+	if err := validateDetection(cfg); err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -406,6 +456,7 @@ func run(cfg config) error {
 		MaxSessions:    cfg.maxSession,
 		TimelineWindow: cfg.window,
 		TimelineLimit:  cfg.limit,
+		Detect:         cfg.detect,
 	})
 
 	requests := make(chan snapshotRequest)
